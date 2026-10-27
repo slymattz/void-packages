@@ -1,0 +1,30 @@
+Adapted from:
+https://github.com/void-linux/void-packages/commit/b7bb2ba3f83daa102e205221cddbe09db597e0bc.diff
+https://github.com/void-linux/void-packages/commit/35906cd09717926267622916815abc4942515c1e.diff
+https://github.com/void-linux/void-packages/commit/9e301b548bc608915ab6b647d800ec15c4f43da7.diff
+
+The target detection matching the vendor "unknown" gets
+arm musl targets wrong. Add a match against the raw_os,
+which is linux-musleabihf to get a better match.
+
+`assert_rust_compile` directly calls `rustc` without applying RUSTFLAGS.
+Without taht, the --sysroot flag is missing when cross-compiling.
+Just skip the check, we know the compiler works anyways.
+--- a/build/moz.configure/rust.configure
++++ b/build/moz.configure/rust.configure
+@@ -372,6 +373,9 @@
+                 ]
+                 if not matches:
+                     continue
++                for c in matches:
++                    if c.target.raw_os == host_or_target.raw_os and c.target.vendor == vendor:
++                        return c.rust_target
+                 # As below, correlate on the (normalized) vendor.
+                 for c in matches:
+                     if c.target.vendor == vendor:
+@@ -547,7 +550,6 @@
+     rustc_target = detect_rustc_target(
+         target, compiler_info, arm_target, rust_supported_targets
+     )
+-    assert_rust_compile(target, rustc_target, rustc)
+     return rustc_target
