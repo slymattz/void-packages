@@ -1,0 +1,37 @@
+# Template file for 'statime'
+pkgname=statime
+version=2.0.0
+revision=1
+build_style=cargo
+make_install_args="--path statime"
+short_desc="Full-featured time synchronization daemon for NTP, NTS and CSPTP"
+maintainer="Orphaned <orphan@voidlinux.org>"
+license="Apache-2.0 OR MIT"
+homepage="https://github.com/trifectatechfoundation/statime"
+changelog="https://raw.githubusercontent.com/trifectatechfoundation/statime/main/CHANGELOG.md"
+distfiles="https://github.com/trifectatechfoundation/statime/archive/refs/tags/v${version}-alpha.20261204.tar.gz"
+checksum=ef7892ea52b903ae7a24fd97e0f5b3c1495edf2d570a59232e2d5a8c9eac628f
+
+system_accounts="_statime"
+conf_files="/etc/statime/statime.toml"
+provides="ntp-daemon-0_1"
+alternatives="
+ ntpd:ntpd:/usr/bin/statime-daemon
+ ntpd:ntpd:/etc/sv/statime"
+
+post_install() {
+	vinstall statime.toml 644 etc/statime
+	vlicense LICENSE-MIT
+	vsv statime
+	vsv statime-metrics
+
+	for manpage in docs/precompiled/man/*; do
+		vman ${manpage}
+	done
+}
+
+ntpd-rs_package() {
+	metapackage=yes
+	depends="${sourcepkg}>=${version}_${revision}"
+	short_desc+=" (transitional dummy package)"
+}
