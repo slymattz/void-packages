@@ -1,0 +1,197 @@
+# Template file for 'libpdfium'
+# updates may break ABI compatibility, so revbump all reverse
+# dependencies such as python3-pypdfium2
+pkgname=libpdfium
+version=159.0.8154.58
+revision=1
+_pdfium_commit="8ebce9f265a884d64320228ce83b383d7d5b6c06"
+_build_commit="0c62137b8623a3fab2c6aa5d7c94f719b3aa31f6"
+_buildtools_commit="d0d4c192e3c718016b3a0c5d44ccec632bccfe96"
+_dragonbox_commit="beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44"
+_fast_float_ver="9.0.0"
+hostmakedepends="python3 ninja gn pkg-config patchelf"
+makedepends="libjpeg-turbo-devel icu-devel libopenjpeg2-devel
+ freetype-devel lcms2-devel libpng-devel zlib-devel harfbuzz-devel
+ highway-devel abseil-cpp-devel libffi-devel"
+short_desc="Google PDF rendering library"
+maintainer="Orphaned <orphan@voidlinux.org>"
+license="BSD-3-Clause AND Apache-2.0 AND (Apache-2.0 WITH LLVM-exception) AND custom:AGG"
+homepage="https://pdfium.googlesource.com/pdfium"
+distfiles="
+ https://pdfium.googlesource.com/pdfium/+archive/${_pdfium_commit}.tar.gz>${pkgname}-${version}.tar.gz
+ https://chromium.googlesource.com/chromium/src/build/+archive/${_build_commit}.tar.gz>chromium-build-${_build_commit}.tar.gz
+ https://chromium.googlesource.com/chromium/src/buildtools/+archive/${_buildtools_commit}.tar.gz>chromium-buildtools-${_buildtools_commit}.tar.gz
+ https://chromium.googlesource.com/external/github.com/jk-jeon/dragonbox/+archive/${_dragonbox_commit}.tar.gz>dragonbox-${_dragonbox_commit}.tar.gz
+ https://github.com/fastfloat/fast_float/archive/refs/tags/v${_fast_float_ver}.tar.gz>fast_float-v${_fast_float_ver}.tar.gz
+ https://raw.githubusercontent.com/chromium/chromium/${version}/tools/generate_shim_headers/generate_shim_headers.py"
+# generate checksums with xgensum -fci libpdfium
+checksum="@f3d7739644f5bfefaa3904a15662672b8f88fe29b7fee388d53e304f1d2ac460
+ @ee66cb50560dc83a6d8406db22cabadcdfc34b5ee007f8967bc51e81522c468f
+ @1acc30f84c91b397441985c8975bb78300d020ef74e5311a99e6421100aac7ab
+ @802654b0e9fd61210345eb8b093d51b486ef3debc0d72f9e99181812f510aa13
+ @d54dc9c9f5e69c408f04c8bc0ef40c095f2fd99e96db4a2a58043725ca9ad7ec
+ 21df5ac8b9e5d3831f97cc168f484164a6717c52023214ef203cc4a34c484724"
+
+do_extract() {
+	vsrcextract --no-strip-components "${pkgname}-${version}.tar.gz"
+	vsrcextract --no-strip-components -C build "chromium-build-${_build_commit}.tar.gz"
+	vsrcextract --no-strip-components -C buildtools "chromium-buildtools-${_buildtools_commit}.tar.gz"
+	vsrcextract --no-strip-components -C third_party/dragonbox/src "dragonbox-${_dragonbox_commit}.tar.gz"
+	vsrcextract -C third_party/fast_float/src "fast_float-v${_fast_float_ver}.tar.gz"
+
+	# this script allows for unbundling libraries
+	vsrccopy generate_shim_headers.py tools/generate_shim_headers
+}
+
+post_patch() {
+	echo 'build_with_chromium = false' > build/config/gclient_args.gni
+
+	mkdir -p third_party/{icu,highway,libjpeg_turbo,abseil-cpp}
+
+	# use system icu
+	cp build/linux/unbundle/icu.gn third_party/icu/BUILD.gn
+
+	# use system highway
+	cat > third_party/highway/BUILD.gn <<-'EOF'
+	import("//build/config/linux/pkg_config.gni")
+
+	pkg_config("libhwy_external_config") {
+	  packages = [ "libhwy" ]
+	}
+
+	source_set("libhwy") {
+	  public_configs = [ ":libhwy_external_config" ]
+	}
+	EOF
+
+	# fix for cfx_scanlinecompositor_hwy.cpp:17:10 and cstretchengine_hwy.cpp:19:10
+	# fatal error: third_party/highway/src/hwy/foreach_target.h: No such file or directory
+	vsed -i 's|third_party/highway/src/hwy/|hwy/|g' \
+		core/fxge/dib/cfx_scanlinecompositor_hwy.cpp \
+		core/fxge/dib/cstretchengine_hwy.cpp
+
+	# provide the required target for system libjpeg
+	echo 'group("libjpeg_headers") {}' > third_party/libjpeg_turbo/BUILD.gn
+
+	# use system abseil-cpp
+	cat > third_party/abseil-cpp/BUILD.gn <<-'EOF'
+	import("//build/config/linux/pkg_config.gni")
+
+	pkg_config("absl_external_config") {
+	  packages = [
+	    "absl_base",
+	    "absl_strings",
+	    "absl_str_format",
+	    "absl_hash",
+	    "absl_flat_hash_map",
+	    "absl_flat_hash_set",
+	    "absl_synchronization",
+	    "absl_int128",
+	  ]
+	}
+
+	source_set("absl") {
+	  public_configs = [ ":absl_external_config" ]
+	}
+	EOF
+
+	# adjust abseil include paths
+	find . -type f \( -name '*.h' -o -name '*.cpp' -o -name '*.cc' \) \
+		-exec sed -i 's|third_party/abseil-cpp/absl/|absl/|g' {} +
+}
+
+do_configure() {
+	case "$XBPS_TARGET_MACHINE" in
+		aarch64*) _cpu=arm64 ;;
+		arm*)     _cpu=arm ;;
+		i686*)    _cpu=x86 ;;
+		x86_64*)  _cpu=x64 ;;
+	esac
+
+	gn gen out/Release \
+ --script-executable=/usr/bin/python3 \
+ --root-pattern="//:pdfium" \
+ --args="
+ target_cpu=\"${_cpu}\"
+ arm_use_thumb=false
+ is_debug=false
+ is_official_build=false
+ is_component_build=false
+ symbol_level=0
+ treat_warnings_as_errors=false
+ fatal_linker_warnings=false
+ is_clang=false
+ custom_toolchain=\"//build/toolchain/linux/unbundle:default\"
+ host_toolchain=\"//build/toolchain/linux/unbundle:default\"
+ use_sysroot=false
+ use_custom_libcxx=false
+ use_lld=false
+ use_siso=false
+ enable_rust=false
+ pdf_is_standalone=false
+ pdf_is_complete_lib=false
+ pdf_enable_v8=false
+ pdf_enable_xfa=false
+ pdf_use_skia=false
+ pdf_use_agg=true
+ pdf_enable_freetype=true
+ pdf_bundle_freetype=false
+ pdf_enable_brotli=false
+ pdf_use_libyuv=false
+ pdf_use_partition_alloc=false
+ pdf_enable_fontations=false
+ use_system_freetype=true
+ use_system_libjpeg=true
+ use_system_libpng=true
+ use_system_lcms2=true
+ use_system_libopenjpeg2=true
+ use_system_zlib=true
+ use_system_harfbuzz=true
+ "
+}
+
+do_build() {
+	ninja -C out/Release ${makejobs} pdfium
+}
+
+do_install() {
+	vinstall out/Release/libpdfium.so 755 usr/lib "libpdfium.so.${version}"
+	patchelf --set-soname "libpdfium.so.${version}" "${DESTDIR}/usr/lib/libpdfium.so.${version}"
+	ln -s "libpdfium.so.${version}" "${DESTDIR}/usr/lib/libpdfium.so"
+
+	vmkdir usr/include/pdfium/cpp
+	vcopy "public/*.h" usr/include/pdfium
+	vcopy "public/cpp/*.h" usr/include/pdfium/cpp
+
+	vmkdir usr/lib/pkgconfig
+	cat > "${DESTDIR}/usr/lib/pkgconfig/libpdfium.pc" <<-EOF
+	prefix=/usr
+	libdir=\${prefix}/lib
+	includedir=\${prefix}/include/pdfium
+
+	Name: libpdfium
+	Description: Google PDF rendering library
+	Version: ${version}
+	Libs: -L\${libdir} -lpdfium
+	Cflags: -I\${includedir}
+	EOF
+
+	head -n 27 LICENSE > LICENSE.BSD3
+	tail -n +30 LICENSE > LICENSE.Apache2
+	vlicense LICENSE.BSD3
+	vlicense LICENSE.Apache2
+
+	vlicense third_party/agg23/copying LICENSE.agg23
+	vlicense third_party/dragonbox/src/LICENSE-Apache2-LLVM LICENSE.dragonbox
+	vlicense third_party/fast_float/src/LICENSE-APACHE LICENSE.fast_float
+}
+
+libpdfium-devel_package() {
+	depends="${sourcepkg}>=${version}_${revision}"
+	short_desc+=" - development files"
+	pkg_install() {
+		vmove usr/include
+		vmove usr/lib/pkgconfig
+		vmove "usr/lib/*.so"
+	}
+}
