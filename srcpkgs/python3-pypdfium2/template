@@ -1,0 +1,54 @@
+# Template file for 'python3-pypdfium2'
+pkgname=python3-pypdfium2
+version=5.15.2
+revision=1
+build_style=python3-pep517
+build_wrksrc="pypdfium2-${version}"
+hostmakedepends="python3-setuptools_scm python3-wheel python3-packaging tar pkg-config"
+makedepends="python3-devel libpdfium-devel"
+depends="python3 libpdfium"
+checkdepends="python3-pytest python3-Pillow python3-numpy"
+short_desc="Python bindings to PDFium"
+maintainer="Mateusz Sylwestrzak <slymattz@gmail.com>"
+license="Apache-2.0 OR BSD-3-Clause OR CC-BY-4.0 OR LGPL-3.0-or-later OR MIT OR MPL-2.0"
+homepage="https://github.com/pypdfium2-team/pypdfium2"
+_ctypesgen_commit="4f5d6e46aa40bb6bc55c5377434eee75ec0ef346"
+distfiles="https://github.com/pypdfium2-team/pypdfium2/archive/refs/tags/${version}.tar.gz
+ https://github.com/pypdfium2-team/ctypesgen/archive/${_ctypesgen_commit}.tar.gz>ctypesgen-${_ctypesgen_commit}.tar.gz"
+checksum="9d703f350885ba445d07c382ab0a7097e0928a1adf6467cc144f380ea2f12592
+ 44938d9fc1246da2cc569745e02e1aaf49bf1d57bf25eb07b7c2301513a278ee"
+
+pre_build() {
+	export SETUPTOOLS_SCM_PRETEND_VERSION="${version}"
+	export PDFIUM_PLATFORM=system
+
+	local _version
+	_version=$(pkg-config --modversion libpdfium)
+	local -a _ver=(${_version//./ })
+
+	mkdir -p data/system
+
+	# https://github.com/pypdfium2-team/pypdfium2#with-caller-provided-data-files
+	cat > data/system/version.json <<-EOF
+		{
+			"major": ${_ver[0]},
+			"minor": ${_ver[1]},
+			"build": ${_ver[2]},
+			"patch": ${_ver[3]},
+			"n_commits": 0,
+			"hash": "",
+			"origin": "system",
+			"flags": []
+		}
+	EOF
+
+	PYTHONPATH="../ctypesgen-${_ctypesgen_commit}/src" python3 -m ctypesgen \
+		--library pdfium \
+		--headers "${XBPS_CROSS_BASE}/usr/include/pdfium/"*.h \
+		-o data/system/bindings.py
+}
+
+post_install() {
+	vlicense LICENSES/BSD-3-Clause.txt
+	vlicense LICENSES/MIT.txt
+}
